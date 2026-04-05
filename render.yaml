@@ -1,0 +1,52 @@
+# Render Blueprint — single Node.js service that builds the React client
+# and serves both the API and static files from one server (no CORS issues).
+#
+# BEFORE DEPLOYING:
+# 1. Push this code to GitHub
+# 2. Go to https://render.com → New → Blueprint
+# 3. Connect your GitHub repo and select this render.yaml
+# 4. Set the environment variables below on the Render dashboard
+# 5. Deploy!
+#
+# IMPORTANT: Set these Environment Group variables on Render:
+#   MONGO_URI          — your MongoDB connection string (e.g., MongoDB Atlas free tier)
+#   JWT_SECRET         — random secret (e.g., run: openssl rand -hex 32)
+#   PINATA_API_KEY     — Pinata IPFS API key (get free at pinata.cloud)
+#   PINATA_API_SECRET  — Pinata API secret
+#   POLYGON_RPC_URL    — Polygon Amoy RPC (get free at alchemy.com or infura.io)
+#   PRIVATE_KEY        — wallet private key for blockchain transactions
+#   CLIENT_URL         — your Render app URL (e.g., https://docz-web.onrender.com)
+#                        This is set automatically via RENDER_EXTERNAL_URL
+
+services:
+  - type: web
+    name: docz-plus
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install && npm run build:client
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: HOST
+        value: 0.0.0.0
+      - key: CLIENT_URL
+        value: https://docz-plus.onrender.com
+      - key: RENDER_EXTERNAL_URL
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: IPFS_API_KEY
+        sync: false
+      - key: IPFS_API_SECRET
+        sync: false
+      - key: POLYGON_RPC_URL
+        sync: false
+      - key: PRIVATE_KEY
+        sync: false
