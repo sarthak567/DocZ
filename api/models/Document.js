@@ -48,6 +48,7 @@ const documentSchema = new mongoose.Schema({
       "business_license",
       "tax_document",
       "insurance",
+      "aadhaar_card",
       "other"
     ]
   },
@@ -123,7 +124,7 @@ const documentSchema = new mongoose.Schema({
   auditLog: [{
     action: {
       type: String,
-      enum: ["uploaded", "verified", "shared", "accessed", "revoked", "access_granted", "access_revoked"]
+      enum: ["uploaded", "verified", "shared", "accessed", "revoked", "access_granted", "access_revoked", "ownership_reclaimed", "face_verified"]
     },
     performedBy: {
       type: String
@@ -147,6 +148,13 @@ const documentSchema = new mongoose.Schema({
     trim: true
   }],
   expiresAt: {
+    type: Date
+  },
+  faceVerified: {
+    type: Boolean,
+    default: false
+  },
+  faceVerifiedAt: {
     type: Date
   }
 }, {

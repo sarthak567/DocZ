@@ -16,6 +16,7 @@ const logger = require("./utils/logger");
 
 const documentRoutes = require("./routes/documentRoutes");
 const userRoutes = require("./routes/userRoutes");
+const ownershipRoutes = require("./routes/ownershipRoutes");
 
 const app = express();
 const server = http.createServer(app);
@@ -51,6 +52,7 @@ app.use("/api/", limiter);
 
 app.use("/api/documents", documentRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/ownership", ownershipRoutes);
 
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });

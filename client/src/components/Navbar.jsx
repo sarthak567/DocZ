@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { formatAddress, getExplorerUrl } from '../services/blockchain';
-import { FiMenu, FiX, FiGrid, FiUpload, FiCheckCircle, FiUser, FiLogOut, FiBell, FiGlobe, FiChevronDown, FiExternalLink, FiZap } from 'react-icons/fi';
+import { FiMenu, FiX, FiGrid, FiUpload, FiCheckCircle, FiUser, FiLogOut, FiBell, FiGlobe, FiChevronDown, FiExternalLink, FiZap, FiShield } from 'react-icons/fi';
 
 const Navbar = () => {
   const { t, i18n } = useTranslation();
@@ -39,6 +39,7 @@ const Navbar = () => {
     { to: '/dashboard', label: t('nav.dashboard'), icon: FiGrid },
     { to: '/upload', label: t('nav.upload'), icon: FiUpload },
     { to: '/verify', label: t('nav.verify'), icon: FiCheckCircle },
+    { to: '/ownership', label: t('nav.ownership'), icon: FiShield },
   ];
 
   const copyAddress = () => {

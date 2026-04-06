@@ -43,11 +43,15 @@ const DocumentDetails = () => {
 
   const handleShare = async () => {
     const expiryMap = { '1day': 86400, '7days': 604800, '30days': 2592000, 'never': 0 };
+    const expiresIn = accessExpiry === 'never' ? 0 : (expiryMap[accessExpiry] || 604800);
     try {
-      const response = await documentAPI.share(id, expiryMap[accessExpiry] || 604800);
+      const response = await documentAPI.share(String(id), expiresIn);
       setShareResult(response.share);
       toast.success('Share link generated!');
-    } catch { toast.error('Failed to generate share link'); }
+    } catch (err) {
+      const msg = err.response?.data?.error || err.message || 'Failed to generate share link';
+      toast.error(msg);
+    }
   };
 
   const handleAccessGrant = async (action) => {
@@ -103,7 +107,9 @@ const DocumentDetails = () => {
 
   if (!document) return null;
 
-  const shareUrl = shareResult ? `${window.location.origin}/verify/shared/${shareResult.linkId}` : '';
+  const shareUrl = shareResult
+    ? (shareResult.shareUrl || `${window.location.origin}/verify/shared/${shareResult.linkId}`)
+    : '';
 
   return (
     <div className="min-h-screen pt-20 pb-12 px-4">

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useDropzone } from 'react-dropzone';
@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { documentAPI } from '../services/api';
 import toast from 'react-hot-toast';
 import { QRCodeSVG } from 'qrcode.react';
-import { FiUpload, FiFile, FiX, FiCheckCircle, FiHash, FiCopy, FiExternalLink, FiArrowRight, FiShield } from 'react-icons/fi';
+import { FiUpload, FiFile, FiX, FiCheckCircle, FiHash, FiCopy, FiExternalLink, FiArrowRight, FiShield, FiCamera, FiCheck, FiAlertCircle } from 'react-icons/fi';
 import { formatFileSize, generateHash } from '../utils/hash';
 import { getExplorerUrl } from '../services/blockchain';
 
@@ -28,8 +28,12 @@ const DOCUMENT_TYPES = [
   { value: 'business_license', label: 'Business License' },
   { value: 'tax_document', label: 'Tax Document' },
   { value: 'insurance', label: 'Insurance' },
+  { value: 'aadhaar_card', label: 'Aadhaar Card' },
   { value: 'other', label: 'Other' },
 ];
+
+// ID card types that require face verification
+const FACE_VERIFY_TYPES = ['aadhaar_card', 'identification'];
 
 const Upload = () => {
   const { t } = useTranslation();
@@ -45,7 +49,19 @@ const Upload = () => {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadResult, setUploadResult] = useState(null);
+  const [uploadShare, setUploadShare] = useState(null);
   const [dropzoneKey, setDropzoneKey] = useState(0);
+
+  // Face verification state
+  const [showCamera, setShowCamera] = useState(false);
+  const [selfieFile, setSelfieFile] = useState(null);
+  const [selfiePreview, setSelfiePreview] = useState(null);
+  const [faceVerifying, setFaceVerifying] = useState(false);
+  const [faceStep, setFaceStep] = useState('idle'); // 'idle' | 'camera' | 'preview' | 'success' | 'failed'
+  const [faceError, setFaceError] = useState('');
+  const [similarityPercent, setSimilarityPercent] = useState(null);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
 
   const onDrop = useCallback(async (acceptedFiles) => {
     if (acceptedFiles.length > 0) {
@@ -59,8 +75,79 @@ const Upload = () => {
       } catch (error) {
         console.error('Hash error:', error);
       }
+
+      // If this is an ID card, show camera prompt
+      if (FACE_VERIFY_TYPES.includes(documentType) || selectedFile.type.startsWith('image/')) {
+        setFaceStep('idle');
+        setFaceError('');
+        setSimilarityPercent(null);
+      }
     }
-  }, []);
+  }, [documentType]);
+
+  // Camera functions
+  const startCamera = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+      setShowCamera(true);
+      setFaceStep('camera');
+      setFaceError('');
+    } catch (err) {
+      console.error('Camera error:', err);
+      toast.error('Camera access denied. Please allow camera permissions.');
+    }
+  };
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    setShowCamera(false);
+  };
+
+  const capturePhoto = () => {
+    if (!videoRef.current) return;
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        toast.error('Failed to capture photo');
+        return;
+      }
+      const capturedFile = new File([blob], 'selfie.jpg', { type: 'image/jpeg' });
+      setSelfieFile(capturedFile);
+      const reader = new FileReader();
+      reader.onload = (e) => setSelfiePreview(e.target.result);
+      reader.readAsDataURL(capturedFile);
+      setFaceStep('preview');
+      stopCamera();
+    }, 'image/jpeg', 0.9);
+  };
+
+  const retakePhoto = () => {
+    setSelfieFile(null);
+    setSelfiePreview(null);
+    setFaceError('');
+    setSimilarityPercent(null);
+    startCamera();
+  };
+
+  const handleSkipFaceVerify = () => {
+    setSelfieFile(null);
+    setSelfiePreview(null);
+    setFaceStep('idle');
+  };
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -81,32 +168,86 @@ const Upload = () => {
     if (!file) { toast.error('Please select a file'); return; }
     if (!title || !documentType) { toast.error('Title and document type are required'); return; }
 
+    // If face verification is required but not done
+    if (FACE_VERIFY_TYPES.includes(documentType) && !selfieFile && faceStep !== 'idle') {
+      toast.error('Please capture your selfie to verify your identity');
+      return;
+    }
+
     setUploading(true);
     setUploadProgress(10);
 
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('title', title);
-      formData.append('documentType', documentType);
-      formData.append('description', description);
-      formData.append('tags', tags);
+      // If face verification needed (Aadhaar / ID card with selfie)
+      if (FACE_VERIFY_TYPES.includes(documentType) && selfieFile) {
+        setUploadProgress(20);
+        setFaceVerifying(true);
 
-      setUploadProgress(40);
+        const response = await documentAPI.uploadWithFace({
+          file,
+          title,
+          documentType,
+          description,
+          tags,
+          selfieFile,
+        });
 
-      const response = await documentAPI.upload(formData);
+        setUploadProgress(100);
+        setFaceVerifying(false);
 
-      setUploadProgress(100);
+        triggerConfetti();
+        const doc = response.document;
+        setUploadResult(doc);
+        setSimilarityPercent(response.similarityPercent);
 
-      // Confetti
-      triggerConfetti();
+        const docId = doc?.id ?? doc?._id;
+        if (docId) {
+          try {
+            const shareRes = await documentAPI.share(String(docId), 604800);
+            // Fix: API returns { share: { linkId, shareUrl, ... } }
+            setUploadShare(shareRes.share || shareRes);
+          } catch (shareErr) {
+            console.warn('Could not auto-create share link:', shareErr);
+            setUploadShare(null);
+          }
+        }
 
-      setUploadResult(response.document);
-      toast.success('Document uploaded & secured on blockchain!');
+        toast.success('Document uploaded & verified with face match!');
+      } else {
+        // Regular upload without face verification
+        const response = await documentAPI.upload({ file, title, documentType, description, tags });
+
+        setUploadProgress(100);
+        triggerConfetti();
+
+        const doc = response.document;
+        setUploadResult(doc);
+
+        const docId = doc?.id ?? doc?._id;
+        if (docId) {
+          try {
+            const shareRes = await documentAPI.share(String(docId), 604800);
+            setUploadShare(shareRes.share || shareRes);
+          } catch (shareErr) {
+            console.warn('Could not auto-create share link:', shareErr);
+            setUploadShare(null);
+          }
+        }
+
+        toast.success('Document uploaded & secured on blockchain!');
+      }
     } catch (error) {
       console.error('Upload error:', error);
+      setFaceVerifying(false);
       const errMsg = error.response?.data?.error || error.message || 'Upload failed';
       toast.error(errMsg);
+
+      // If face verification failed, show the camera step again
+      if (error.response?.status === 403 || error.response?.data?.similarityPercent != null) {
+        setFaceStep('failed');
+        setFaceError(error.response?.data?.error || 'Face verification failed');
+        setSimilarityPercent(error.response?.data?.similarityPercent);
+      }
     } finally {
       setUploading(false);
     }
@@ -134,6 +275,7 @@ const Upload = () => {
     setDescription('');
     setTags('');
     setUploadResult(null);
+    setUploadShare(null);
     setUploadProgress(0);
     setDropzoneKey((k) => k + 1);
   };
@@ -145,7 +287,9 @@ const Upload = () => {
 
   // ─── SUCCESS VIEW ───
   if (uploadResult) {
-    const shareUrl = `${window.location.origin}/verify/shared/${uploadResult.id}`;
+    const shareUrl =
+      uploadShare?.shareUrl ||
+      (uploadShare?.linkId ? `${window.location.origin}/verify/shared/${uploadShare.linkId}` : null);
 
     return (
       <div className="min-h-screen pt-20 pb-12 px-4">
@@ -161,8 +305,24 @@ const Upload = () => {
               </div>
             </div>
 
-            <h2 className="text-3xl font-black text-white mb-2">Secured on Blockchain!</h2>
-            <p className="text-slate-400 mb-8">Your document is now permanently verified and tamper-proof.</p>
+            <h2 className="text-3xl font-black text-white mb-2">
+              {uploadResult?.faceVerified ? 'Identity Verified!' : 'Secured on Blockchain!'}
+            </h2>
+            <p className="text-slate-400 mb-4">
+              {uploadResult?.faceVerified
+                ? 'Your document is verified with face match and secured on blockchain.'
+                : 'Your document is now permanently verified and tamper-proof.'}
+            </p>
+            {uploadResult?.faceVerified && (
+              <div className="inline-flex items-center gap-2 bg-emerald-500/15 border border-emerald-500/30 rounded-full px-4 py-2 mb-4">
+                <div className="w-5 h-5 bg-emerald-500 rounded-full flex items-center justify-center">
+                  <FiCheck size={11} className="text-black" />
+                </div>
+                <span className="text-emerald-400 text-sm font-semibold">
+                  Face Match: {similarityPercent?.toFixed(1) || uploadResult?.similarityPercent?.toFixed(1) || '99'}%
+                </span>
+              </div>
+            )}
 
             {/* Hash Info */}
             <div className="space-y-3 mb-8 text-left">
@@ -188,20 +348,37 @@ const Upload = () => {
               ))}
             </div>
 
-            {/* QR Code */}
+            {/* Share link (real UUID from API — not document id) */}
             <div className="bg-dark-900/80 rounded-2xl p-6 mb-8 border border-dark-700/60">
-              <p className="text-xs text-slate-500 mb-4 text-center">Share Verification Link</p>
-              <div className="flex justify-center mb-4">
-                <div className="bg-white p-4 rounded-2xl shadow-lg">
-                  <QRCodeSVG value={shareUrl} size={160} level="H" includeMargin />
+              <p className="text-xs text-slate-500 mb-4 text-center">Share verification link</p>
+              {shareUrl ? (
+                <>
+                  <div className="flex justify-center mb-4">
+                    <div className="bg-white p-4 rounded-2xl shadow-lg">
+                      <QRCodeSVG value={shareUrl} size={160} level="H" includeMargin />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-xs font-mono text-brand-400 bg-dark-800 p-2 rounded-lg break-all">{shareUrl}</code>
+                    <button type="button" onClick={() => copyToClipboard(shareUrl)} className="btn-icon">
+                      <FiCopy size={13} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="text-center space-y-3">
+                  <p className="text-sm text-slate-500">
+                    Share link could not be created automatically. Open the document to generate one from the Share tab.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/documents/${uploadResult.id ?? uploadResult._id}`)}
+                    className="btn-secondary text-sm py-2 px-4"
+                  >
+                    Open document
+                  </button>
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 text-xs font-mono text-brand-400 bg-dark-800 p-2 rounded-lg break-all">{shareUrl}</code>
-                <button onClick={() => copyToClipboard(shareUrl)} className="btn-icon">
-                  <FiCopy size={13} />
-                </button>
-              </div>
+              )}
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3">
@@ -340,6 +517,145 @@ const Upload = () => {
             </div>
           </div>
 
+          {/* Face Verification Section — shown when ID card selected */}
+          {file && FACE_VERIFY_TYPES.includes(documentType) && (
+            <div className="card border-2 border-brand-500/30 p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-brand-500/15 rounded-xl flex items-center justify-center flex-shrink-0">
+                  <FiCamera className="text-brand-400" size={20} />
+                </div>
+                <div>
+                  <h3 className="text-white font-bold text-sm">Identity Verification Required</h3>
+                  <p className="text-slate-500 text-xs">Your selfie will be compared with the photo on your document</p>
+                </div>
+              </div>
+
+              {/* Camera / Preview / Result states */}
+              {faceStep === 'idle' && !selfiePreview && (
+                <div className="text-center py-2">
+                  <button
+                    type="button"
+                    onClick={startCamera}
+                    className="btn-accent inline-flex items-center gap-2"
+                  >
+                    <FiCamera size={16} />
+                    Capture Selfie
+                  </button>
+                  <p className="text-xs text-slate-600 mt-2">This confirms you are the document owner</p>
+                </div>
+              )}
+
+              {faceStep === 'camera' && (
+                <div className="space-y-3">
+                  <div className="relative rounded-xl overflow-hidden bg-black">
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full max-h-72 object-cover"
+                    />
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <div className="w-40 h-40 border-2 border-brand-400 rounded-full opacity-50" />
+                    </div>
+                  </div>
+                  <div className="flex gap-3 justify-center">
+                    <button
+                      type="button"
+                      onClick={capturePhoto}
+                      className="btn-accent flex items-center gap-2 px-6"
+                    >
+                      <FiCamera size={16} />
+                      Capture
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { stopCamera(); setFaceStep('idle'); }}
+                      className="btn-secondary"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {faceStep === 'preview' && selfiePreview && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-4">
+                    <div className="relative flex-shrink-0">
+                      <img
+                        src={selfiePreview}
+                        alt="Selfie preview"
+                        className="w-24 h-24 rounded-xl object-cover border-2 border-brand-500/50"
+                      />
+                      <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-brand-500 rounded-full flex items-center justify-center">
+                        <FiCheck size={12} className="text-black" />
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-sm text-white font-semibold">Selfie captured!</p>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Face match will happen when you click Upload & Verify
+                      </p>
+                      <div className="flex gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={retakePhoto}
+                          className="text-xs text-brand-400 hover:text-brand-300"
+                        >
+                          Retake
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSkipFaceVerify}
+                          className="text-xs text-slate-600 hover:text-slate-400"
+                        >
+                          Skip
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {faceStep === 'success' && (
+                <div className="flex items-center gap-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4">
+                  <div className="w-10 h-10 bg-emerald-500/20 rounded-full flex items-center justify-center">
+                    <FiCheckCircle className="text-emerald-400" size={20} />
+                  </div>
+                  <div>
+                    <p className="text-sm text-emerald-400 font-bold">Face Verified!</p>
+                    {similarityPercent && (
+                      <p className="text-xs text-slate-500">Match score: {similarityPercent.toFixed(1)}%</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {faceStep === 'failed' && faceError && (
+                <div className="flex items-center gap-3 bg-red-500/10 border border-red-500/30 rounded-xl p-4">
+                  <div className="w-10 h-10 bg-red-500/20 rounded-full flex items-center justify-center">
+                    <FiAlertCircle className="text-red-400" size={20} />
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-sm text-red-400 font-bold">Verification Failed</p>
+                    <p className="text-xs text-slate-500 mt-0.5">{faceError}</p>
+                    {similarityPercent && (
+                      <p className="text-xs text-slate-600 mt-1">Match score: {similarityPercent.toFixed(1)}% (need 70%+)</p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setFaceStep('idle'); setSelfieFile(null); setSelfiePreview(null); setFaceError(''); }}
+                      className="text-xs text-brand-400 hover:text-brand-300 mt-2"
+                    >
+                      Try Again
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Upload Button */}
           <button
             type="submit"
@@ -349,13 +665,15 @@ const Upload = () => {
             {uploading ? (
               <>
                 <div className="animate-spin rounded-full h-5 w-5 border-2 border-black border-t-transparent"></div>
-                Securing on Blockchain...
+                {faceVerifying ? 'Verifying Face...' : 'Securing on Blockchain...'}
                 <span className="text-xs opacity-70">{uploadProgress}%</span>
               </>
             ) : (
               <>
                 <FiShield size={18} />
-                Upload & Secure on Polygon
+                {FACE_VERIFY_TYPES.includes(documentType) && selfieFile
+                  ? 'Upload & Verify Identity'
+                  : 'Upload & Secure on Polygon'}
                 <FiArrowRight size={16} />
               </>
             )}

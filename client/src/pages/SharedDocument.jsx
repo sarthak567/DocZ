@@ -23,7 +23,12 @@ const SharedDocument = () => {
       setDocument(response.document);
       setSharedBy(response.sharedBy);
     } catch (err) {
-      setError(err.response?.status === 404 ? 'not_found' : 'error');
+      const s = err.response?.status;
+      if (s === 404 || s === 410) {
+        setError(s === 410 ? 'expired' : 'not_found');
+      } else {
+        setError('error');
+      }
     } finally {
       setLoading(false);
     }
@@ -48,10 +53,12 @@ const SharedDocument = () => {
             <FiAlertCircle className="text-red-400 text-4xl" />
           </div>
           <h2 className="text-2xl font-black text-white mb-2">
-            {error === 'not_found' ? 'Link Not Found' : 'Something Went Wrong'}
+            {error === 'not_found' ? 'Link Not Found' : error === 'expired' ? 'Link Expired' : 'Something Went Wrong'}
           </h2>
           <p className="text-slate-500 mb-6">
-            {error === 'not_found' ? 'This shared link may have expired or does not exist.' : 'An error occurred while loading the document.'}
+            {error === 'not_found' && 'This shared link does not exist or was removed.'}
+            {error === 'expired' && 'This share link has passed its expiry date. Ask the owner for a new link.'}
+            {error === 'error' && 'An error occurred while loading the document.'}
           </p>
           <Link to="/" className="btn-primary inline-flex items-center gap-2"><FiHome size={16} /> Go to Home</Link>
         </div>

@@ -120,7 +120,7 @@ Add **environment variables** in the Render dashboard (same names as local `.env
 - `MONGODB_URI`, `JWT_SECRET`
 - `CONTRACT_ADDRESS`, `PRIVATE_KEY`, `POLYGON_AMOY_URL` (if you use real chain txs)
 - `IPFS_API_KEY`, `IPFS_API_SECRET`, `IPFS_GATEWAY_URL` (optional; else uploads simulate)
-- `CLIENT_URL` — **public URL of your frontend**, e.g. `https://docz-web-xxxx.onrender.com` (for CORS / links)
+- `CLIENT_URL` or **`PUBLIC_WEB_URL`** — **public URL of your frontend** (no trailing slash), e.g. `https://docz-web.onrender.com`. Used in **share links and QR codes**; set this on the API so links point at your site, not localhost.
 - Do **not** set `PORT` yourself — Render injects it
 
 The API listens on `0.0.0.0` and uses `process.env.PORT` (already wired in `local-server.js`).

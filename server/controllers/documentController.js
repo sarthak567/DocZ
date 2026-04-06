@@ -429,9 +429,12 @@ const shareDocument = async (req, res) => {
     }
 
     const linkId = uuidv4();
-    const expiresAt = expiresIn
-      ? new Date(Date.now() + expiresIn * 1000)
-      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const raw = expiresIn;
+    const sec = raw == null || raw === "" ? 604800 : Number(raw);
+    let expiresAt = null;
+    if (Number.isFinite(sec) && sec > 0) {
+      expiresAt = new Date(Date.now() + sec * 1000);
+    }
 
     document.sharedLinks.push({
       linkId,
@@ -444,14 +447,15 @@ const shareDocument = async (req, res) => {
     await document.save();
     await document.addAuditEntry("shared", walletAddress, `Document shared via link`, req);
 
-    const shareUrl = `${process.env.CLIENT_URL || "http://localhost:5173"}/verify/shared/${linkId}`;
+    const publicOrigin = (process.env.CLIENT_URL || process.env.PUBLIC_WEB_URL || "http://localhost:5173").replace(/\/$/, "");
+    const shareUrl = `${publicOrigin}/verify/shared/${linkId}`;
 
     res.json({
       success: true,
       share: {
         linkId,
         shareUrl,
-        expiresAt: expiresAt.toISOString(),
+        expiresAt: expiresAt ? expiresAt.toISOString() : null,
         qrCodeUrl: `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(shareUrl)}`
       }
     });
@@ -476,7 +480,10 @@ const accessSharedLink = async (req, res) => {
 
     const sharedLink = document.sharedLinks.find(l => l.linkId === linkId);
 
-    if (!sharedLink || !sharedLink.active || sharedLink.expiresAt < new Date()) {
+    if (!sharedLink || !sharedLink.active) {
+      return res.status(404).json({ error: "Shared link not found or expired" });
+    }
+    if (sharedLink.expiresAt && sharedLink.expiresAt < new Date()) {
       return res.status(410).json({ error: "Shared link has expired" });
     }
 

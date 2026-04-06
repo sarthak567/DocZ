@@ -122,7 +122,7 @@ const documentSchema = new mongoose.Schema({
   auditLog: [{
     action: {
       type: String,
-      enum: ["uploaded", "verified", "shared", "accessed", "revoked", "access_granted", "access_revoked"]
+      enum: ["uploaded", "verified", "shared", "accessed", "revoked", "access_granted", "access_revoked", "ownership_reclaimed"]
     },
     performedBy: {
       type: String

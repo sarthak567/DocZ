@@ -2,6 +2,7 @@ const connectDB = require('./config/db');
 const User = require('./models/User');
 const Document = require('./models/Document');
 const ipfsService = require('./services/ipfsService');
+const luxandService = require('./services/luxandService');
 const blockchainService = require('./services/blockchainService');
 const logger = require('./utils/logger');
 const jwt = require('jsonwebtoken');
@@ -436,6 +437,77 @@ module.exports = async (req, res) => {
       });
     }
 
+    // Reclaim ownership (Luxand face match + same document bytes or IPFS image)
+    if (pathname === '/api/ownership/reclaim' && req.method === 'POST') {
+      const token = req.headers.authorization?.split(' ')[1];
+      if (!token) return res.status(401).json({ error: 'Unauthorized' });
+
+      let decoded;
+      try {
+        decoded = jwt.verify(token, JWT_SECRET);
+      } catch {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+
+      const body = await parseBody(req);
+      const { selfieData, idDocumentData, selfieFileName, idFileName } = body;
+
+      if (!selfieData || !idDocumentData) {
+        return res.status(400).json({
+          error: 'selfie and the same ID document file are required. We use the file hash to find your record—no document ID needed.'
+        });
+      }
+
+      const referenceBuffer = Buffer.from(idDocumentData, 'base64');
+      const fileHash = crypto.createHash('sha256').update(referenceBuffer).digest('hex');
+      const doc = await Document.findOne({ documentHash: fileHash }).sort({ createdAt: -1 });
+      if (!doc) {
+        return res.status(404).json({
+          error: 'No registration found for this file. Upload the exact same file that was stored in DocZ+.'
+        });
+      }
+
+      const wallet = decoded.walletAddress.toLowerCase();
+      if (doc.owner.toLowerCase() === wallet) {
+        return res.status(400).json({ error: 'You are already listed as the owner of this document' });
+      }
+
+      const refName = idFileName || doc.filename || 'id-document.jpg';
+
+      const selfieBuffer = Buffer.from(selfieData, 'base64');
+      const selfieName = selfieFileName || 'selfie.jpg';
+
+      const lux = await luxandService.compareFaceImages(referenceBuffer, selfieBuffer, refName, selfieName);
+      if (!lux.ok) {
+        const status = lux.similarityPercent != null ? 403 : 503;
+        return res.status(status).json({
+          error: lux.error || 'Face verification failed',
+          similarityPercent: lux.similarityPercent,
+          mock: lux.mock || undefined
+        });
+      }
+
+      const previousOwner = doc.owner;
+      doc.owner = wallet;
+      doc.auditLog.push({
+        action: 'ownership_reclaimed',
+        performedBy: wallet,
+        timestamp: new Date(),
+        details: `Ownership transferred from ${previousOwner} via face match (${Number(lux.similarityPercent).toFixed(1)}%). On-chain owner may still differ until the contract supports transfer.`
+      });
+      await doc.save();
+
+      return res.status(200).json({
+        success: true,
+        message: 'Ownership updated for your wallet in DocZ+. The on-chain record for this document may still list the previous wallet until you add a contract transfer.',
+        documentId: doc._id,
+        newOwner: wallet,
+        previousOwner,
+        similarityPercent: lux.similarityPercent,
+        onChainNote: 'MongoDB owner updated; smart contract not modified in this version.'
+      });
+    }
+
     // Share document
     if (pathname.match(/^\/api\/documents\/[^/]+\/share$/) && req.method === 'POST') {
       const token = req.headers.authorization?.split(' ')[1];
@@ -444,7 +516,12 @@ module.exports = async (req, res) => {
       const decoded = jwt.verify(token, JWT_SECRET);
       const id = pathname.split('/')[3];
       const body = await parseBody(req);
-      const { expiresIn = 604800 } = body;
+      const rawExp = body.expiresIn;
+      const sec = rawExp == null || rawExp === '' ? 604800 : Number(rawExp);
+      let expiresAt = null;
+      if (Number.isFinite(sec) && sec > 0) {
+        expiresAt = new Date(Date.now() + sec * 1000);
+      }
 
       const doc = await Document.findById(id);
       if (!doc) return res.status(404).json({ error: 'Document not found' });
@@ -454,19 +531,19 @@ module.exports = async (req, res) => {
 
       const { v4: uuidv4 } = require('uuid');
       const linkId = uuidv4();
-      const expiresAt = new Date(Date.now() + expiresIn * 1000);
 
       doc.sharedLinks.push({ linkId, createdAt: new Date(), expiresAt, accessCount: 0, active: true });
       await doc.save();
 
-      const shareUrl = `${process.env.CLIENT_URL || 'http://localhost:5173'}/verify/shared/${linkId}`;
+      const publicOrigin = (process.env.CLIENT_URL || process.env.PUBLIC_WEB_URL || 'http://localhost:5173').replace(/\/$/, '');
+      const shareUrl = `${publicOrigin}/verify/shared/${linkId}`;
 
       return res.status(200).json({
         success: true,
         share: {
           linkId,
           shareUrl,
-          expiresAt: expiresAt.toISOString(),
+          expiresAt: expiresAt ? expiresAt.toISOString() : null,
           qrCodeUrl: `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(shareUrl)}`
         }
       });
@@ -480,7 +557,10 @@ module.exports = async (req, res) => {
       if (!doc) return res.status(404).json({ error: 'Shared link not found or expired' });
 
       const sharedLink = doc.sharedLinks.find(l => l.linkId === linkId);
-      if (!sharedLink || sharedLink.expiresAt < new Date()) {
+      if (!sharedLink) {
+        return res.status(404).json({ error: 'Shared link not found or expired' });
+      }
+      if (sharedLink.expiresAt && sharedLink.expiresAt < new Date()) {
         return res.status(410).json({ error: 'Shared link has expired' });
       }
 

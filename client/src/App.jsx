@@ -9,6 +9,7 @@ import Verify from './pages/Verify';
 import DocumentDetails from './pages/DocumentDetails';
 import Profile from './pages/Profile';
 import SharedDocument from './pages/SharedDocument';
+import ReclaimOwnership from './pages/ReclaimOwnership';
 import NotFound from './pages/NotFound';
 
 const ProtectedRoute = ({ children }) => {
@@ -61,6 +62,14 @@ const AppRoutes = () => {
           element={
             <ProtectedRoute>
               <Verify />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/ownership"
+          element={
+            <ProtectedRoute>
+              <ReclaimOwnership />
             </ProtectedRoute>
           }
         />

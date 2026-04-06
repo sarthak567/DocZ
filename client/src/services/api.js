@@ -66,13 +66,7 @@ export const authAPI = {
 };
 
 export const documentAPI = {
-  upload: async (formData) => {
-    const file = formData.get('file');
-    const title = formData.get('title');
-    const documentType = formData.get('documentType');
-    const description = formData.get('description');
-    const tags = formData.get('tags');
-
+  upload: async ({ file, title, documentType, description, tags }) => {
     let fileData = null;
     if (file) {
       fileData = await fileToBase64(file);
@@ -142,6 +136,37 @@ export const documentAPI = {
 
   delete: async (id) => {
     const { data } = await api.delete(`/documents/${id}`);
+    return data;
+  },
+
+  /** Face match (Luxand) + same document file (hash finds the record); updates DB owner to current wallet */
+  reclaimOwnership: async ({ selfieFile, idFile }) => {
+    const selfieData = await fileToBase64(selfieFile);
+    const idDocumentData = await fileToBase64(idFile);
+    const { data } = await api.post('/ownership/reclaim', {
+      selfieData,
+      selfieFileName: selfieFile?.name || 'selfie.jpg',
+      idDocumentData,
+      idFileName: idFile?.name || 'id-document.jpg',
+    });
+    return data;
+  },
+
+  /** Upload document with face verification (for Aadhaar / ID cards) */
+  uploadWithFace: async ({ file, title, documentType, description, tags, selfieFile }) => {
+    const fileData = await fileToBase64(file);
+    const selfieData = await fileToBase64(selfieFile);
+    const { data } = await api.post('/documents/upload-face', {
+      title,
+      documentType,
+      description,
+      tags,
+      fileData,
+      fileName: file?.name,
+      mimeType: file?.type,
+      selfieData,
+      selfieFileName: selfieFile?.name || 'selfie.jpg',
+    });
     return data;
   },
 };
